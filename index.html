@@ -52,6 +52,30 @@
   .bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
   .bar-fill { height: 100%; width: 0; background: var(--accent); }
 
+  /* エクスポート／インポート */
+  .backup { margin-bottom: 20px; }
+  .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .backup-status { margin: 8px 0 0; font-size: 0.875rem; }
+  .backup-panel {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .backup-panel label { display: block; margin-bottom: 6px; }
+  .backup-panel textarea {
+    display: block;
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font: 1rem/1.5 ui-monospace, Menlo, Consolas, monospace; /* 16px未満だとiPhoneで入力時に拡大される */
+  }
+
   /* 旧約／新約の切り替え */
   .sections { display: flex; gap: 8px; margin-bottom: 12px; }
   .section-button {
@@ -95,14 +119,14 @@
 
   .book-body { padding: 4px 12px 12px; }
   .book-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-  .book-actions button {
+  .action {
     min-height: 44px;
     padding: 6px 14px;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
   }
-  .book-actions button:disabled { opacity: 0.45; cursor: default; }
+  .action:disabled { opacity: 0.45; cursor: default; }
 
   .chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; }
   .chapter {
@@ -133,6 +157,23 @@
         <span class="count" id="overall-count"></span>
       </div>
       <div class="bar"><div class="bar-fill" id="overall-bar"></div></div>
+    </section>
+    <section class="backup" aria-label="記録のバックアップ">
+      <div class="backup-actions">
+        <button type="button" class="action" id="export-button">エクスポート</button>
+        <button type="button" class="action" id="import-toggle" aria-expanded="false" aria-controls="import-panel">インポート</button>
+      </div>
+      <p class="backup-status" id="backup-status" role="status"></p>
+      <div class="backup-panel" id="export-panel" hidden>
+        <label for="export-text">自動でコピーできませんでした。下の内容を選択して、手動でコピーしてください。</label>
+        <textarea id="export-text" rows="5" readonly></textarea>
+        <button type="button" class="action" id="export-close">閉じる</button>
+      </div>
+      <div class="backup-panel" id="import-panel" hidden>
+        <label for="import-text">エクスポートしたJSONを貼り付けてください。今の記録はすべて置き換わります。</label>
+        <textarea id="import-text" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <button type="button" class="action" id="import-button">読み込む</button>
+      </div>
     </section>
   </header>
   <main>
@@ -235,7 +276,8 @@ const ALL_BOOKS = SECTIONS.flatMap((section) => section.books);
 
 /* ---------- 記録と保存 ---------- */
 const PROGRESS_KEY = "bibleTracker.progress";
-const DATA_VERSION = 1;
+const APP_NAME = "bibleTracker";
+const DATA_VERSION = 1; // 保存データとエクスポートの形式。互換性のない変更をしたら上げる
 
 // 書の id → 読了した章番号の Set
 let progress = emptyProgress();
@@ -265,6 +307,10 @@ function parseProgress(text) {
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   if (!isObject(data) || !isObject(data.progress)) {
     throw new Error("進捗データの形式ではありません。");
+  }
+  // app はエクスポートしたJSONにだけ入っている
+  if (data.app !== undefined && data.app !== APP_NAME) {
+    throw new Error("別のアプリのデータです。");
   }
   if (data.version !== DATA_VERSION) {
     throw new Error("対応していない形式のバージョンです。");
@@ -303,12 +349,15 @@ function loadProgress() {
   }
 }
 
+// 保存できたら true を返す
 function saveProgress() {
   try {
     localStorage.setItem(PROGRESS_KEY, JSON.stringify({ version: DATA_VERSION, progress: progressToObject() }));
     hideNotice();
+    return true;
   } catch {
     showNotice("記録を保存できませんでした。ページを閉じると、今回の変更は失われます。");
+    return false;
   }
 }
 
@@ -394,11 +443,11 @@ function createBook(b) {
   header.setAttribute("aria-controls", bodyId);
   header.append(line, bar);
 
-  const readAll = button("", "すべて既読", () => {
+  const readAll = button("action", "すべて既読", () => {
     for (let n = 1; n <= b.chapters; n++) progress.get(b.id).add(n);
     commit(b.id);
   });
-  const clearAll = button("", "すべて未読に戻す", () => {
+  const clearAll = button("action", "すべて未読に戻す", () => {
     const { size } = progress.get(b.id);
     if (!confirm(`${b.name}の読了記録（${size}章分）をすべて未読に戻しますか？`)) return;
     progress.get(b.id).clear();
@@ -458,7 +507,81 @@ function commit(bookId) {
   bookViews.get(bookId)?.();
 }
 
+/* ---------- エクスポート／インポート ---------- */
+function setImportPanelOpen(isOpen) {
+  $("import-panel").hidden = !isOpen;
+  $("import-toggle").setAttribute("aria-expanded", String(isOpen));
+}
+
+async function exportProgress() {
+  const text = JSON.stringify({
+    app: APP_NAME,
+    version: DATA_VERSION,
+    exportedAt: new Date().toISOString(),
+    progress: progressToObject(),
+  });
+  setImportPanelOpen(false);
+  $("export-panel").hidden = true;
+  $("backup-status").textContent = "";
+  try {
+    await navigator.clipboard.writeText(text);
+    $("backup-status").textContent = "進捗をコピーしました。メモなどに貼り付けて保管してください。";
+  } catch {
+    $("export-text").value = text;
+    $("export-panel").hidden = false;
+    $("export-text").focus();
+    $("export-text").select();
+  }
+}
+
+function importProgress() {
+  const status = $("backup-status");
+  status.textContent = "";
+  const text = $("import-text").value.trim();
+  if (text === "") {
+    status.textContent = "JSONを貼り付けてから「読み込む」を押してください。";
+    return;
+  }
+
+  let imported;
+  try {
+    imported = parseProgress(text);
+  } catch (error) {
+    status.textContent = `読み込めませんでした。${error.message}今の記録は変わっていません。`;
+    return;
+  }
+
+  const currentCount = summarize(ALL_BOOKS).read;
+  const importedCount = [...imported.values()].reduce((sum, chapters) => sum + chapters.size, 0);
+  const message = `今の記録（${currentCount}章分）を、貼り付けた記録（${importedCount}章分）で置き換えます。元に戻せません。よろしいですか？`;
+  if (!confirm(message)) {
+    status.textContent = "読み込みを取り消しました。今の記録は変わっていません。";
+    return;
+  }
+
+  progress = imported;
+  const saved = saveProgress();
+  renderAll();
+  $("import-text").value = "";
+  setImportPanelOpen(false);
+  if (saved) status.textContent = `${importedCount}章分の記録を読み込みました。`;
+}
+
 /* ---------- 起動 ---------- */
+$("export-button").addEventListener("click", exportProgress);
+$("export-close").addEventListener("click", () => {
+  $("export-panel").hidden = true;
+  $("export-button").focus();
+});
+$("import-toggle").addEventListener("click", () => {
+  const willOpen = $("import-panel").hidden;
+  $("export-panel").hidden = true;
+  $("backup-status").textContent = "";
+  setImportPanelOpen(willOpen);
+  if (willOpen) $("import-text").focus();
+});
+$("import-button").addEventListener("click", importProgress);
+
 for (const section of SECTIONS) {
   const node = button("section-button", undefined, () => {
     currentSectionId = section.id;
