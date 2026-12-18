@@ -4,8 +4,32 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>聖書通読トラッカー（新共同訳）</title>
+<script>
+  // 表示前にテーマを決め、明るい画面が一瞬見えるのを防ぐ。
+  // 手動で選んだテーマ（light / dark）があれば優先し、なければOS設定に従う。
+  const THEME_KEY = "bibleTracker.theme";
+  const osDark = matchMedia("(prefers-color-scheme: dark)");
+  let chosenTheme = null;
+
+  function loadTheme() {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      chosenTheme = saved === "light" || saved === "dark" ? saved : null;
+    } catch {
+      // 読み込めないときはOS設定に従う
+    }
+  }
+
+  function applyTheme() {
+    document.documentElement.dataset.theme = chosenTheme ?? (osDark.matches ? "dark" : "light");
+  }
+
+  loadTheme();
+  applyTheme();
+</script>
 <style>
   :root {
+    color-scheme: light;
     --bg: #f6f5f1;
     --surface: #ffffff;
     --text: #24302b;
@@ -16,6 +40,20 @@
     --track: #e1e6e2;
     --warn-bg: #fdf0d5;
     --warn-text: #6b4700;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #151a18;
+    --surface: #1f2623;
+    --text: #e6ebe8;
+    --muted: #a3afa9;
+    --border: #3d4843;
+    --accent: #7cc4a4;
+    --on-accent: #10231b;
+    --track: #35403b;
+    --warn-bg: #43350f;
+    --warn-text: #f7dfa3;
   }
 
   * { box-sizing: border-box; }
@@ -31,7 +69,10 @@
 
   .wrap { max-width: 720px; margin: 0 auto; padding: 16px; }
 
-  h1 { margin: 0 0 12px; font-size: 1.25rem; }
+  .title-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 1.25rem; line-height: 1.4; }
+  h1 span { display: inline-block; } /* 折り返すときは「（新共同訳）」の前で */
+  .title-line .action { flex-shrink: 0; }
 
   button { font: inherit; color: inherit; cursor: pointer; }
   button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -110,11 +151,12 @@
     background: none;
     text-align: left;
   }
-  .book-line { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+  .book-line { display: flex; align-items: baseline; gap: 8px; }
   .book-name { font-weight: 600; }
   .book-abbr { color: var(--muted); font-size: 0.8125rem; white-space: nowrap; }
-  .book-line .count { margin-left: auto; white-space: nowrap; }
-  .book-header .bar { display: block; height: 5px; }
+  .book-progress { display: flex; align-items: center; gap: 12px; }
+  .book-progress .count { min-width: 7.5em; text-align: right; white-space: nowrap; }
+  .book-progress .bar { flex: 1; height: 5px; }
   .book-header .bar-fill { display: block; }
 
   .book-body { padding: 4px 12px 12px; }
@@ -149,7 +191,10 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>聖書通読トラッカー（新共同訳）</h1>
+    <div class="title-line">
+      <h1><span>聖書通読トラッカー</span><span>（新共同訳）</span></h1>
+      <button type="button" class="action" id="theme-button"></button>
+    </div>
     <p class="notice" id="notice" role="alert" hidden></p>
     <section class="overall" aria-label="全体の進捗">
       <div class="overall-line">
@@ -430,7 +475,9 @@ function createBook(b) {
   const bar = el("span", "bar");
   bar.append(fill);
   const line = el("span", "book-line");
-  line.append(el("span", "book-name", b.name), el("span", "book-abbr", b.abbr), count);
+  line.append(el("span", "book-name", b.name), el("span", "book-abbr", b.abbr));
+  const progressLine = el("span", "book-progress");
+  progressLine.append(bar, count);
 
   const body = el("div", "book-body");
   body.id = bodyId;
@@ -441,7 +488,7 @@ function createBook(b) {
     update();
   });
   header.setAttribute("aria-controls", bodyId);
-  header.append(line, bar);
+  header.append(line, progressLine);
 
   const readAll = button("action", "すべて既読", () => {
     for (let n = 1; n <= b.chapters; n++) progress.get(b.id).add(n);
@@ -567,7 +614,27 @@ function importProgress() {
   if (saved) status.textContent = `${importedCount}章分の記録を読み込みました。`;
 }
 
+/* ---------- テーマ ---------- */
+// 読み込みと適用は head 内のスクリプトで定義している
+function renderTheme() {
+  applyTheme();
+  const isDark = document.documentElement.dataset.theme === "dark";
+  $("theme-button").textContent = isDark ? "ライト表示" : "ダーク表示";
+}
+
+function toggleTheme() {
+  chosenTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  renderTheme();
+  try {
+    localStorage.setItem(THEME_KEY, chosenTheme);
+  } catch {
+    // 保存できなくても、このページを開いている間は切り替わる
+  }
+}
+
 /* ---------- 起動 ---------- */
+$("theme-button").addEventListener("click", toggleTheme);
+osDark.addEventListener("change", renderTheme);
 $("export-button").addEventListener("click", exportProgress);
 $("export-close").addEventListener("click", () => {
   $("export-panel").hidden = true;
@@ -593,11 +660,16 @@ for (const section of SECTIONS) {
 
 // 別のタブで記録が変わったら読み直し、古い内容での上書きを防ぐ
 window.addEventListener("storage", (event) => {
+  if (event.key === THEME_KEY || event.key === null) {
+    loadTheme();
+    renderTheme();
+  }
   if (event.key !== PROGRESS_KEY && event.key !== null) return;
   loadProgress();
   renderAll();
 });
 
+renderTheme();
 loadProgress();
 renderAll();
 </script>
