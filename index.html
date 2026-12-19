@@ -134,6 +134,16 @@
     font-weight: 700;
   }
 
+  /* 読書中の絞り込み */
+  .filter-line { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+  .action[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 700;
+  }
+  .empty { margin: 0; padding: 16px 0; color: var(--muted); text-align: center; }
+
   /* 書の一覧 */
   .books { margin: 0; padding: 0; list-style: none; }
   .book {
@@ -223,6 +233,10 @@
   </header>
   <main>
     <div class="sections" id="sections" role="group" aria-label="表示する区分"></div>
+    <div class="filter-line">
+      <button type="button" class="action" id="filter-button" aria-pressed="false"></button>
+    </div>
+    <p class="empty" id="books-empty" hidden>この区分に読書中の書はありません。</p>
     <ul class="books" id="books"></ul>
   </main>
 </div>
@@ -417,6 +431,12 @@ function summarize(books) {
   return { read, total };
 }
 
+// 読書中＝1章以上読んでいて、まだ全章は読み終えていない書
+function isReading(b) {
+  const { size } = progress.get(b.id);
+  return size > 0 && size < b.chapters;
+}
+
 // 読み終える前に100%と表示されないよう切り捨てる
 function formatPercent({ read, total }, digits = 0) {
   const scale = 10 ** digits;
@@ -427,6 +447,7 @@ function formatPercent({ read, total }, digits = 0) {
 const $ = (id) => document.getElementById(id);
 
 let currentSectionId = SECTIONS[0].id;
+let readingOnly = false; // 読書中の書だけを表示するか（保存しない）
 const openBookIds = new Set();
 const bookViews = new Map(); // 表示中の書の id → 更新用の関数
 
@@ -464,6 +485,10 @@ function renderSummary() {
     node.textContent = `${section.name} ${formatPercent(summarize(section.books))}`;
     node.setAttribute("aria-pressed", String(section.id === currentSectionId));
   }
+
+  const current = SECTIONS.find((s) => s.id === currentSectionId);
+  $("filter-button").textContent = `読書中のみ（${current.books.filter(isReading).length}）`;
+  $("filter-button").setAttribute("aria-pressed", String(readingOnly));
 }
 
 function createBook(b) {
@@ -539,7 +564,10 @@ function createBook(b) {
 function renderBooks() {
   bookViews.clear();
   const section = SECTIONS.find((s) => s.id === currentSectionId);
-  $("books").replaceChildren(...section.books.map(createBook));
+  // 絞り込みは再描画のときだけ行う。チェックした直後に書が一覧から消えないようにするため
+  const books = readingOnly ? section.books.filter(isReading) : section.books;
+  $("books").replaceChildren(...books.map(createBook));
+  $("books-empty").hidden = books.length > 0;
 }
 
 function renderAll() {
@@ -648,6 +676,10 @@ $("import-toggle").addEventListener("click", () => {
   if (willOpen) $("import-text").focus();
 });
 $("import-button").addEventListener("click", importProgress);
+$("filter-button").addEventListener("click", () => {
+  readingOnly = !readingOnly;
+  renderAll();
+});
 
 for (const section of SECTIONS) {
   const node = button("section-button", undefined, () => {
